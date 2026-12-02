@@ -12,6 +12,8 @@ use Magento\Catalog\Model\Product;
 use Magento\Framework\DataObject;
 use Magento\Framework\Exception\LocalizedException;
 use Magento\Framework\GraphQl\Config\Element\Field;
+use Magento\Framework\GraphQl\Query\Resolver\BatchResponse;
+use Magento\Framework\GraphQl\Query\Resolver\BatchResponseFactory;
 use Magento\Framework\GraphQl\Query\Resolver\ContextInterface;
 use Magento\Framework\GraphQl\Query\Resolver\ResolveRequest;
 use Magento\Framework\GraphQl\Query\Resolver\Value;
@@ -22,8 +24,9 @@ use Magento\InventoryGraphQl\Model\Resolver\StockStatus;
 use Magento\InventoryGraphQl\Model\Resolver\StockStatusProvider;
 use Magento\InventorySalesApi\Api\AreProductsSalableInterface;
 use Magento\InventorySalesApi\Api\Data\IsProductSalableResultInterface;
-use GraphQL\Executor\Promise\Adapter\SyncPromiseQueue;
+use GraphQL\Executor\Promise\Adapter\SyncPromiseAdapter;
 use PHPUnit\Framework\TestCase;
+use Throwable;
 
 /**
  * @SuppressWarnings(PHPMD.CouplingBetweenObjects)
@@ -99,16 +102,22 @@ class StockStatusTest extends TestCase
     private array $salabilityCalls = [];
 
     /**
+     * Stock-status schema field.
+     *
      * @var Field
      */
     private Field $field;
 
     /**
+     * GraphQL execution context.
+     *
      * @var ContextInterface
      */
     private ContextInterface $context;
 
     /**
+     * Field resolution metadata.
+     *
      * @var ResolveInfo
      */
     private ResolveInfo $info;
@@ -133,7 +142,8 @@ class StockStatusTest extends TestCase
             $getStockId,
             $areProductsSalable,
             $this->createStub(StockStatusProvider::class),
-            $this->valueFactory()
+            $this->valueFactory(),
+            $this->batchResponseFactory()
         );
 
         $requests = [
@@ -157,7 +167,8 @@ class StockStatusTest extends TestCase
             $this->stockIdStub(),
             $this->salabilityFake(),
             $this->createStub(StockStatusProvider::class),
-            $this->valueFactory()
+            $this->valueFactory(),
+            $this->batchResponseFactory()
         );
         $requests = [
             $this->request($this->product('simple', 'simple-out')),
@@ -183,7 +194,13 @@ class StockStatusTest extends TestCase
             ->method('resolve')
             ->with($this->field, $this->context, $this->info, $request->getValue(), null)
             ->willReturn('IN_STOCK');
-        $resolver = new StockStatus($getStockId, $areProductsSalable, $stockStatusProvider, $this->valueFactory());
+        $resolver = new StockStatus(
+            $getStockId,
+            $areProductsSalable,
+            $stockStatusProvider,
+            $this->valueFactory(),
+            $this->batchResponseFactory()
+        );
 
         $response = $resolver->resolve($this->context, $this->field, [$request]);
 
@@ -245,7 +262,8 @@ class StockStatusTest extends TestCase
             $getStockId,
             $this->salabilityFake(),
             new StockStatusProvider($getStockId, $this->salabilityFake(), $this->createStub(Type::class)),
-            $this->valueFactory()
+            $this->valueFactory(),
+            $this->batchResponseFactory()
         );
         $requests = [
             $this->request($this->product('simple', 'simple-in')),
@@ -326,7 +344,8 @@ class StockStatusTest extends TestCase
             $this->stockIdStub(),
             $areProductsSalable,
             $this->createStub(StockStatusProvider::class),
-            $this->valueFactory()
+            $this->valueFactory(),
+            $this->batchResponseFactory()
         );
         $requests = [
             $this->request($this->product('simple', 'Simple-In')),
@@ -354,7 +373,8 @@ class StockStatusTest extends TestCase
             $this->stockIdStub(),
             $this->salabilityFake(),
             $stockStatusProvider,
-            $this->valueFactory()
+            $this->valueFactory(),
+            $this->batchResponseFactory()
         );
 
         $values = [
@@ -470,8 +490,17 @@ class StockStatusTest extends TestCase
             $this->stockIdStub(),
             $this->salabilityFake(),
             $stockStatusProvider,
-            $this->valueFactory()
+            $this->valueFactory(),
+            $this->batchResponseFactory()
         );
+    }
+
+    private function batchResponseFactory(): BatchResponseFactory
+    {
+        $factory = $this->createMock(BatchResponseFactory::class);
+        $factory->expects($this->once())->method('create')->willReturnCallback(fn () => new BatchResponse());
+
+        return $factory;
     }
 
     private function valueFactory(): ValueFactory
@@ -482,16 +511,17 @@ class StockStatusTest extends TestCase
         return $valueFactory;
     }
 
-    private function rejectionOf(mixed $value): ?\Throwable
+    private function rejectionOf(mixed $value): ?Throwable
     {
         $this->assertInstanceOf(Value::class, $value);
-        $reason = null;
-        $value->then(null, function (\Throwable $e) use (&$reason) {
-            $reason = $e;
-        });
-        SyncPromiseQueue::run();
+        $adapter = new SyncPromiseAdapter();
+        try {
+            $adapter->wait($adapter->convertThenable($value));
+        } catch (Throwable $e) {
+            return $e;
+        }
 
-        return $reason;
+        return null;
     }
 
     private function salabilityFake(): AreProductsSalableInterface
@@ -511,11 +541,7 @@ class StockStatusTest extends TestCase
     }
 
     /**
-     * @param string $typeId
-     * @param string $sku
-     * @param array $options
-     * @param bool $toBeBought
-     * @return Product
+     * @param string[] $options
      */
     private function product(string $typeId, string $sku, array $options = [], bool $toBeBought = false): Product
     {

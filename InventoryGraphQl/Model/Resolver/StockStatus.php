@@ -13,13 +13,16 @@ use Magento\Framework\GraphQl\Config\Element\Field;
 use Magento\Framework\GraphQl\Query\Resolver\BatchRequestItemInterface;
 use Magento\Framework\GraphQl\Query\Resolver\BatchResolverInterface;
 use Magento\Framework\GraphQl\Query\Resolver\BatchResponse;
+use Magento\Framework\GraphQl\Query\Resolver\BatchResponseFactory;
 use Magento\Framework\GraphQl\Query\Resolver\ContextInterface;
 use Magento\Framework\GraphQl\Query\Resolver\ValueFactory;
 use Magento\InventoryCatalog\Model\GetStockIdForCurrentWebsite;
 use Magento\InventorySalesApi\Api\AreProductsSalableInterface;
 
 /**
- * Resolve the stock status of all products of a single response with one salability check.
+ * Resolve stock status per product-type field and execution wave with a batched salability check.
+ *
+ * @SuppressWarnings(PHPMD.CouplingBetweenObjects)
  */
 class StockStatus implements BatchResolverInterface
 {
@@ -27,16 +30,20 @@ class StockStatus implements BatchResolverInterface
     private const OUT_OF_STOCK = "OUT_OF_STOCK";
 
     /**
+     * Initialize stock-status resolution dependencies.
+     *
      * @param GetStockIdForCurrentWebsite $getStockIdForCurrentWebsite
      * @param AreProductsSalableInterface $areProductsSalable
      * @param StockStatusProvider $stockStatusProvider
      * @param ValueFactory $valueFactory
+     * @param BatchResponseFactory $batchResponseFactory
      */
     public function __construct(
         private readonly GetStockIdForCurrentWebsite $getStockIdForCurrentWebsite,
         private readonly AreProductsSalableInterface $areProductsSalable,
         private readonly StockStatusProvider $stockStatusProvider,
-        private readonly ValueFactory $valueFactory
+        private readonly ValueFactory $valueFactory,
+        private readonly BatchResponseFactory $batchResponseFactory
     ) {
     }
 
@@ -53,14 +60,14 @@ class StockStatus implements BatchResolverInterface
             }
         }
 
-        $response = new BatchResponse();
+        $response = $this->batchResponseFactory->create();
         try {
             $salability = $skus ? $this->getSalability($skus) : [];
         } catch (\Throwable $e) {
             $salability = [];
         }
         foreach ($requests as $key => $request) {
-            if (!array_key_exists($key, $salability)) {
+            if (!isset($salability[$key])) {
                 $response->addResponse($request, $this->resolveSingle($field, $context, $request));
                 continue;
             }
@@ -115,7 +122,7 @@ class StockStatus implements BatchResolverInterface
             if (empty($product->getOptions())) {
                 $sku = $product->getSku();
             } else {
-                $sku = array_key_exists('sku', $value) ? $value['sku'] : null;
+                $sku = $value['sku'] ?? null;
             }
         } catch (\Throwable $e) {
             return null;
@@ -127,7 +134,7 @@ class StockStatus implements BatchResolverInterface
     /**
      * Get the salability of each requested SKU, keyed like the given SKUs; SKUs without a result are left out
      *
-     * @param array $skus
+     * @param string[] $skus
      * @return bool[]
      */
     private function getSalability(array $skus): array
@@ -146,7 +153,7 @@ class StockStatus implements BatchResolverInterface
                 continue;
             }
             // A multi-SKU lookup can leave out SKUs that a single-SKU lookup still resolves through its fallback.
-            if (!array_key_exists($sku, $salableBySku)) {
+            if (!isset($salableBySku[$sku])) {
                 try {
                     $result = current($this->areProductsSalable->execute([$sku], $stockId));
                 } catch (\Throwable $e) {
