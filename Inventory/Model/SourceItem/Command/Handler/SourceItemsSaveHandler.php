@@ -25,6 +25,8 @@ use Psr\Log\LoggerInterface;
 class SourceItemsSaveHandler
 {
     /**
+     * Resolve source codes to their stored spelling.
+     *
      * @var GetCanonicalSourceCodes
      */
     private readonly GetCanonicalSourceCodes $getCanonicalSourceCodes;
@@ -62,7 +64,12 @@ class SourceItemsSaveHandler
             throw new InputException(__('Input data is empty'));
         }
 
-        $this->canonicalizeSourceCodes($sourceItems);
+        try {
+            $this->canonicalizeSourceCodes($sourceItems);
+        } catch (Exception $e) {
+            $this->logger->error($e->getMessage());
+            throw new CouldNotSaveException(__('Could not save Source Item'), $e);
+        }
 
         $validationResult = $this->sourceItemsValidator->validate($sourceItems);
         if (!$validationResult->isValid()) {
@@ -82,7 +89,7 @@ class SourceItemsSaveHandler
     }
 
     /**
-     * Replace mismatched-case source codes with the canonical code stored in inventory_source.
+     * Replace source codes with stored spellings matched by the database collation.
      *
      * @param SourceItemInterface[] $sourceItems
      * @return void
@@ -91,18 +98,24 @@ class SourceItemsSaveHandler
     {
         $sourceCodes = [];
         foreach ($sourceItems as $sourceItem) {
-            $sourceCodes[] = $sourceItem->getSourceCode();
+            $sourceCode = $sourceItem->getSourceCode();
+            if ($sourceCode !== null) {
+                $sourceCodes[] = $sourceCode;
+            }
         }
 
-        $canonicalSourceCodes = $this->getCanonicalSourceCodes->execute(array_unique($sourceCodes));
+        $canonicalSourceCodes = $this->getCanonicalSourceCodes->execute(array_values(array_unique($sourceCodes)));
         if (!$canonicalSourceCodes) {
             return;
         }
 
         foreach ($sourceItems as $sourceItem) {
-            $canonicalSourceCode = $canonicalSourceCodes[mb_strtolower((string) $sourceItem->getSourceCode())]
-                ?? null;
-            if ($canonicalSourceCode !== null) {
+            $sourceCode = $sourceItem->getSourceCode();
+            if ($sourceCode === null) {
+                continue;
+            }
+            $canonicalSourceCode = $canonicalSourceCodes[$sourceCode] ?? $sourceCode;
+            if ($canonicalSourceCode !== $sourceCode) {
                 $sourceItem->setSourceCode($canonicalSourceCode);
             }
         }

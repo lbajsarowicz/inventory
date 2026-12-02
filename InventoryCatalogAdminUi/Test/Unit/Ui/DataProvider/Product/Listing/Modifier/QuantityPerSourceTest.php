@@ -23,6 +23,7 @@ use Magento\InventoryConfigurationApi\Model\GetAllowedProductTypesForSourceItemM
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\MockObject\Stub;
 use PHPUnit\Framework\TestCase;
+use ReflectionProperty;
 
 /**
  * @SuppressWarnings(PHPMD.CouplingBetweenObjects)
@@ -59,8 +60,16 @@ class QuantityPerSourceTest extends TestCase
      */
     private $modifier;
 
+    /**
+     * ObjectManager instance to restore after the test.
+     *
+     * @var ObjectManagerInterface|null
+     */
+    private ?ObjectManagerInterface $previousObjectManager;
+
     protected function setUp(): void
     {
+        $this->previousObjectManager = $this->objectManagerInstance()->getValue();
         ObjectManager::setInstance($this->createStub(ObjectManagerInterface::class));
 
         $this->isSingleSourceMode = $this->createStub(IsSingleSourceModeInterface::class);
@@ -83,6 +92,12 @@ class QuantityPerSourceTest extends TestCase
             $this->createStub(SourceItemRepositoryInterface::class),
             $this->getAllowedProductTypesForSourceItemManagement
         );
+    }
+
+    protected function tearDown(): void
+    {
+        $this->objectManagerInstance()->setValue(null, $this->previousObjectManager);
+        parent::tearDown();
     }
 
     public function testModifyDataMatchesStoredSourceCodeCaseInsensitively(): void
@@ -171,9 +186,11 @@ class QuantityPerSourceTest extends TestCase
             ->willReturn($searchResults);
     }
 
-    /**
-     * @return array
-     */
+    private function objectManagerInstance(): ReflectionProperty
+    {
+        return new ReflectionProperty(ObjectManager::class, '_instance');
+    }
+
     private function buildGridData(): array
     {
         return [
