@@ -56,16 +56,22 @@ class PreciseExportStockProcessor
     private $areProductsSalable;
 
     /**
+     * Stock data cache pool.
+     *
      * @var CacheInterface
      */
-    private $cache;
+    private readonly CacheInterface $cache;
 
     /**
+     * Product type loader.
+     *
      * @var GetProductTypesBySkusInterface
      */
-    private $getProductTypesBySkus;
+    private readonly GetProductTypesBySkusInterface $getProductTypesBySkus;
 
     /**
+     * Initialize stock export dependencies.
+     *
      * @param IsSourceItemManagementAllowedForSkuInterface $isSourceItemManagementAllowedForSku
      * @param GetProductSalableQtyInterface $getProductSalableQty
      * @param GetQtyForNotManageStock $getQtyForNotManageStock
@@ -91,7 +97,8 @@ class PreciseExportStockProcessor
         $this->getQtyForNotManageStock = $getQtyForNotManageStock;
         $this->isProductAssignedToStock = $isProductAssignedToStock;
         $this->areProductsSalable = $areProductsSalable;
-        $this->cache = $cache ?? ObjectManager::getInstance()->get(CacheInterface::class);
+        // phpcs:ignore Magento2.PHP.LiteralNamespaces -- The sales cache pool is a DI virtual type.
+        $this->cache = $cache ?? ObjectManager::getInstance()->get('Magento\InventorySalesApi\Model\CachePool');
         $this->getProductTypesBySkus = $getProductTypesBySkus
             ?? ObjectManager::getInstance()->get(GetProductTypesBySkusInterface::class);
     }
